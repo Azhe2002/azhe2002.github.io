@@ -1,7 +1,9 @@
 (() => {
   const canvas = document.querySelector('#space');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  const portrait = matchMedia('(max-width:760px),(max-aspect-ratio:4/5)');
+  const hero = canvas.closest('.hero');
+  const lens = hero.querySelector('.instrument');
+  let lightMode = document.documentElement.dataset.theme !== 'dark';
   const buttons = [...document.querySelectorAll('.forms button')];
   const pause = document.querySelector('#pause');
   const gl = canvas.getContext('webgl', {alpha:true, antialias:false, depth:false, powerPreference:'low-power'});
@@ -60,7 +62,7 @@
     attribute vec3 sphere,galaxy,wave;
     attribute vec4 info;
     uniform vec2 viewport,center,mouse,rotation;
-    uniform float size,clock,dpr,pulse,glow,oldForm,newForm,blend;
+    uniform float daylight,size,clock,dpr,pulse,glow,oldForm,newForm,blend;
     varying vec3 tint;
     mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,s,-s,c);}
     vec3 form(float n){
@@ -108,7 +110,16 @@
       c+=vec3(.41,.36,.23)*smoothstep(2.1,3.9,info.x);
       float light=info.y*(.24+.93*front)*(.87+.23*sin(info.w*235.+clock*1.5));
       light+=wake*.55+ring*.95;
-      tint=c*light*(glow>.5?.036:1.15);
+      if(daylight>.5){
+        // Accumulate ink on white, leaving the glass visible through the gaps.
+        float h=clamp(.5+.34*p.x+.23*p.y+.18*sin(p.z*2.+p.y*4.+clock*.21)+.22*(info.z-.5),0.,1.);
+        vec3 ink=mix(vec3(.99,.27,.018),vec3(.98,.67,.012),smoothstep(.02,.46,h));
+        ink=mix(ink,vec3(.49,.83,.016),smoothstep(.38,.73,h));
+        ink=mix(ink,vec3(.035,.84,.29),smoothstep(.68,.99,h));
+        tint=ink*min(1.,light*1.5)*(glow>.5?.044:1.32);
+      }else{
+        tint=c*light*(glow>.5?.036:1.15);
+      }
     }`;
   const frag=`
     precision highp float;
@@ -137,9 +148,20 @@
       const attr=gl.getAttribLocation(program,name);
       gl.enableVertexAttribArray(attr);gl.vertexAttribPointer(attr,i===3?4:3,gl.FLOAT,false,52,i*12);
     });
-    for(const key of 'viewport center mouse rotation size clock dpr pulse glow oldForm newForm blend'.split(' '))
+    for(const key of 'daylight viewport center mouse rotation size clock dpr pulse glow oldForm newForm blend'.split(' '))
       uniform[key]=gl.getUniformLocation(program,key);
-    gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
+    gl.enable(gl.BLEND);
+    configureTheme();
+  }
+  function configureTheme(){
+    lightMode=document.documentElement.dataset.theme!=='dark';
+    if(!gl)return;
+    gl.uniform1f(uniform.daylight,lightMode?1:0);
+    if(lightMode){
+      gl.clearColor(1,1,1,1);gl.blendFunc(gl.ZERO,gl.ONE_MINUS_SRC_COLOR);
+    }else{
+      gl.clearColor(0,0,0,0);gl.blendFunc(gl.ONE,gl.ONE);
+    }
   }
   function renderGL(f){
     gl.viewport(0,0,canvas.width,canvas.height);
@@ -156,10 +178,10 @@
   function render2D(f){
     const c=context;
     c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,width,height);
-    c.globalCompositeOperation='lighter';
+    c.globalCompositeOperation=lightMode?'source-over':'lighter';
     const a=time*.09+yaw,b=pitch+[0,.92,.36][next];
     const co=cos(a),si=sin(a),ct=cos(b),st=sin(b),k=next*3;
-    const palette=['#789aff','#516aff','#418dff','#42bdff','#6ae7ff'];
+    const palette=lightMode?['#ed369f','#9334ff','#4036ec','#0c74ff','#02b4ea']:['#789aff','#516aff','#418dff','#42bdff','#6ae7ff'];
     for(let i=0;i<data.length;i+=13){
       const x=data[i+k],y=data[i+k+1],z=data[i+k+2];
       const xx=x*co+(next===1?y:z)*si,zz=(next===1?y:z)*co-x*si;
@@ -169,7 +191,7 @@
       const push=.9*Math.max(0,1-(dx*dx+dy*dy)/(r*r*.16));
       px+=dx*push;py+=dy*push;
       const s=data[i+9]*1.2;
-      c.fillStyle=palette[Math.max(0,Math.min(4,Math.floor(2.5-yy*2+data[i+11]-.5)))];
+      c.fillStyle=palette[Math.max(0,Math.min(4,Math.floor(2.5-(lightMode?xx:yy)*2+data[i+11]-.5)))];
       c.globalAlpha=Math.min(1,data[i+10]*(.85+.38*zz));c.fillRect(px,py,s,s);
       if(s>2){c.globalAlpha*=.06;c.fillRect(px-s,py-s,3*s,3*s)}
     }
@@ -178,11 +200,11 @@
     width=canvas.clientWidth;height=canvas.clientHeight;
     dpr=Math.min(devicePixelRatio,1.7,2280/width);
     canvas.width=width*dpr;canvas.height=height*dpr;
-    const mobile=portrait.matches;
-    cx=width*(mobile?.5:.722);cy=height*(mobile?.663:.492);
-    r=mobile?Math.min(.355*width,.189*height):Math.min(.192*width,.325*height);
+    const box=lens.getBoundingClientRect(), area=canvas.getBoundingClientRect();
+    cx=box.left-area.left+box.width/2;cy=box.top-area.top+box.height/2;
+    r=box.width*.467;
     if(!stars){
-      stars=document.createElement('canvas');stars.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+      stars=document.createElement('canvas');stars.className='stars';
       canvas.before(stars);
     }
     stars.width=canvas.width;stars.height=canvas.height;
@@ -215,20 +237,21 @@
   }
   function start(){if(!raf)raf=requestAnimationFrame(animate)}
   canvas.onpointermove=e=>{
-    if(paused)return;
+    if(paused||!e.isPrimary)return;
     const box=canvas.getBoundingClientRect();
     mx=e.clientX-box.left;my=e.clientY-box.top;
     if(drag){turn+=(mx-drag.x)*.008;tilt+=(my-drag.y)*.006;drag={x:mx,y:my}}
   };
   canvas.onpointerdown=e=>{
-    if(paused)return;
+    if(paused||!e.isPrimary)return;
     canvas.setPointerCapture(e.pointerId);canvas.onpointermove(e);
     drag={x:mx,y:my};pulse=0;
   };
-  canvas.onpointerup=canvas.onpointercancel=()=>{drag=null};
+  canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=()=>{drag=null};
   canvas.onpointerleave=()=>{mx=my=-500;drag=null};
   buttons.forEach((button,i)=>button.onclick=()=>{
     if(next===i)return;
+    hero.dataset.shape=i;
     prev=next; next=i;blend=paused?1:0;turn=tilt=0;
     if(paused)yaw=pitch=0;
     buttons.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
@@ -248,6 +271,7 @@
   pause.onclick=()=>setPaused(!paused);
   motion.onchange=e=>setPaused(e.matches);
   document.addEventListener('language',label);
+  document.addEventListener('theme',()=>{configureTheme();draw()});
   document.addEventListener('visibilitychange',start);
   new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;if(visible)start()}).observe(canvas);
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();visible=false});
@@ -256,4 +280,3 @@
   label();resize();start();
   window.addEventListener('resize',resize);
 })();
-
